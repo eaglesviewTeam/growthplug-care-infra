@@ -1,0 +1,141 @@
+name: Deploy Render (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+        description: 'GitHub Environment to deploy to'
+
+jobs:
+  deploy:
+    name: Render deploy hook
+    environment: ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render Deploy
+        id: trigger
+        env:
+          HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL_API }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+        run: |
+          if [ -z "$HOOK_URL" ]; then
+            echo "::error::Secret RENDER_DEPLOY_HOOK_URL_API is not set for the '${{ inputs.environment }}' environment."
+            exit 1
+          fi
+
+          # The hook URL is https://api.render.com/deploy/srv-XXXX?key=... — the
+          # service id comes from it, so no separate "which service" secret.
+          SERVICE_ID=$(echo "$HOOK_URL" | sed -nE 's#.*/deploy/(srv-[a-zA-Z0-9]+).*#\1#p')
+          if [ -z "$SERVICE_ID" ]; then
+            echo "::error::RENDER_DEPLOY_HOOK_URL_API doesn't look like a Render deploy hook (expected https://api.render.com/deploy/srv-…?key=…)."
+            exit 1
+          fi
+
+          echo "🚀 Deploying API to ${{ inputs.environment }} (service $SERVICE_ID)…"
+          # A minute of slack for clock skew between this runner and Render.
+          TRIGGERED_AT=$(date -u -d '-60 seconds' +%Y-%m-%dT%H:%M:%SZ)
+          HTTP_CODE=$(curl -s -o /tmp/hook-body -w '%{http_code}' -X POST "$HOOK_URL")
+          if [ "${HTTP_CODE:0:1}" != "2" ]; then
+            echo "::error::Render deploy hook returned HTTP $HTTP_CODE."
+            exit 1
+          fi
+
+          # The hook body isn't guaranteed to be JSON (it's what broke this step
+          # before), so read the id if it's there and otherwise look it up.
+          DEPLOY_ID=$(jq -r '.deploy.id // .id // empty' /tmp/hook-body 2>/dev/null || true)
+
+          # Without an API key the deploy still goes out; we just can't watch it.
+          if [ -z "$RENDER_API_KEY" ]; then
+            echo "::warning::Secret RENDER_API_KEY is not set for the '${{ inputs.environment }}' environment — deploy triggered but not monitored. Add it (Render → Account Settings → API Keys) to wait for the build."
+            echo "service_id=$SERVICE_ID" >> "$GITHUB_OUTPUT"
+            echo "monitor=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -z "$DEPLOY_ID" ]; then
+            echo "   Hook response had no deploy id — looking up the newest deploy instead…"
+            for i in $(seq 1 12); do
+              DEPLOY_ID=$(curl -sf -H "Authorization: Bearer $RENDER_API_KEY" \
+                "https://api.render.com/v1/services/$SERVICE_ID/deploys?limit=1" \
+                | jq -r --arg since "$TRIGGERED_AT" \
+                  '.[0] | (.deploy // .) | select(.createdAt >= $since) | .id // empty' || true)
+              [ -n "$DEPLOY_ID" ] && break
+              sleep 5
+            done
+          fi
+
+          if [ -z "$DEPLOY_ID" ]; then
+            echo "::error::Triggered the hook, but no new Render deploy appeared. Check RENDER_API_KEY and the service in the Render dashboard."
+            exit 1
+          fi
+
+          echo "   Deploy $DEPLOY_ID"
+          echo "deploy_id=$DEPLOY_ID" >> "$GITHUB_OUTPUT"
+          echo "service_id=$SERVICE_ID" >> "$GITHUB_OUTPUT"
+          echo "monitor=true" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for the build to finish
+        if: steps.trigger.outputs.monitor == 'true'
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+        run: |
+          echo "📊 Monitoring deploy ${{ steps.trigger.outputs.deploy_id }}…"
+          MAX_ATTEMPTS=60
+          ATTEMPT=0
+          STATUS=""
+          while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
+            # A transient API error shouldn't kill the job — just retry.
+            STATUS=$(curl -sf -H "Authorization: Bearer $RENDER_API_KEY" \
+              "https://api.render.com/v1/services/${{ steps.trigger.outputs.service_id }}/deploys/${{ steps.trigger.outputs.deploy_id }}" \
+              | jq -r '(.deploy // .).status // empty' 2>/dev/null || true)
+            echo "   Status: ${STATUS:-unknown} ($ATTEMPT)"
+
+            case "$STATUS" in
+              live)
+                echo "✅ Build succeeded."
+                break
+                ;;
+              build_failed|update_failed|canceled|deactivated|pre_deploy_failed)
+                echo "❌ Render deploy failed with status: $STATUS"
+                exit 1
+                ;;
+            esac
+
+            sleep 15
+            ATTEMPT=$((ATTEMPT + 1))
+          done
+
+          if [ "$STATUS" != "live" ]; then
+            echo "❌ Timeout: deploy did not go live in time."
+            exit 1
+          fi
+
+      - name: Wake the server
+        # Unmonitored, "live" isn't known yet, so polling health here would just
+        # time out against the still-building service.
+        if: steps.trigger.outputs.monitor == 'true'
+        run: |
+          # Render's free tier sleeps an idle service, so a "live" build doesn't
+          # mean it's actually answering requests yet — poll health until it is,
+          # the same wake cron-development-sweep.yml does.
+          BASE="${{ vars.API_BASE_URL }}"
+          if [ -z "$BASE" ]; then
+            echo "::warning::Neither API_DEV_URL nor API_BASE_URL is set for the '${{ inputs.environment }}' environment; skipping the health check."
+            exit 0
+          fi
+          URL="${BASE%/}/api/v1/health"
+          MAX_RETRIES=30
+          COUNT=0
+          while [ $COUNT -lt $MAX_RETRIES ]; do
+            RESPONSE=$(curl -s "$URL" || echo "FAILED")
+            if [[ "$RESPONSE" == *"\"status\":\"ok\""* ]]; then
+              echo "✅ API is awake and healthy."
+              exit 0
+            fi
+            sleep 10
+            COUNT=$((COUNT+1))
+          done
+          echo "❌ API did not become healthy after deploy."
+          exit 1

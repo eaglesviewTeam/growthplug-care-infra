@@ -1,0 +1,119 @@
+name: Deploy Cloud Run (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      cloud_run_service_name:
+        required: true
+        type: string
+      infra_repository:
+        required: false
+        type: string
+        default: 'GrowthPlugTeam/growthplug-care-infra'
+      terraform_version:
+        required: false
+        type: string
+        default: '1.6.0'
+      rollback_commit_sha:
+        required: false
+        type: string
+        default: ''
+
+env:
+  GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+  GCP_REGION: ${{ secrets.GCP_REGION }}
+
+jobs:
+  deploy:
+    name: Deploy | API | ${{ inputs.environment }}
+    environment: ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set Target SHA
+        run: |
+          if [ -n "${{ inputs.rollback_commit_sha }}" ]; then
+            echo "TARGET_SHA=${{ inputs.rollback_commit_sha }}" >> $GITHUB_ENV
+            echo "Deployment mode: ROLLBACK"
+          else
+            echo "TARGET_SHA=${{ github.sha }}" >> $GITHUB_ENV
+            echo "Deployment mode: STANDARD"
+          fi
+
+      - name: Checkout Application Code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_SHA }}
+
+      - name: Checkout Infrastructure Repo
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.infra_repository }}
+          path: growthplug-care-infra
+          token: ${{ secrets.GH_PAT }}
+
+      - name: Authenticate to Google Cloud
+        env:
+          GCP_KEY_BASE64: ${{ secrets.GCP_SERVICE_KEY }}
+        run: |
+          python3 -c "
+          import os, base64, json, sys
+          try:
+              decoded = base64.b64decode(os.environ['GCP_KEY_BASE64'])
+              json.loads(decoded)
+              print('✅ GCP key decoded and parsed as valid JSON.')
+              with open('gcp-key.json', 'wb') as f:
+                  f.write(decoded)
+          except Exception as e:
+              print('❌ GCP key must be a base64-encoded JSON service account.')
+              sys.exit(1)
+          "
+          gcloud auth activate-service-account --key-file=gcp-key.json
+          gcloud config set project ${{ env.GCP_PROJECT_ID }}
+          gcloud auth configure-docker gcr.io --quiet
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$(pwd)/gcp-key.json" >> $GITHUB_ENV
+
+      - name: Build and Push Container
+        if: ${{ !inputs.rollback_commit_sha }}
+        run: |
+          IMAGE_NAME="gcr.io/${{ env.GCP_PROJECT_ID }}/${{ inputs.cloud_run_service_name }}"
+          docker build -t $IMAGE_NAME:${{ env.TARGET_SHA }} -t $IMAGE_NAME:latest -f apps/api/Dockerfile .
+          docker push $IMAGE_NAME:${{ env.TARGET_SHA }}
+          docker push $IMAGE_NAME:latest
+
+      # Migrations run inside the image that is about to be released, so the
+      # schema and the code that expects it ship together.
+      - name: Database Migration
+        if: ${{ !inputs.rollback_commit_sha }}
+        run: |
+          echo "🔐 Fetching database secrets…"
+          DB_URL=$(gcloud secrets versions access latest --secret="DATABASE_URL")
+          DR_URL=$(gcloud secrets versions access latest --secret="DIRECT_URL")
+
+          IMAGE_NAME="gcr.io/${{ env.GCP_PROJECT_ID }}/${{ inputs.cloud_run_service_name }}"
+          docker run --rm \
+            -e DATABASE_URL="$DB_URL" \
+            -e DIRECT_URL="$DR_URL" \
+            $IMAGE_NAME:${{ env.TARGET_SHA }} \
+            npx prisma migrate deploy
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.terraform_version }}
+          terraform_wrapper: false
+
+      - name: Terraform Apply
+        run: |
+          cd growthplug-care-infra/api/scripts/terraform
+          terraform init \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="prefix=api/state"
+          terraform apply -auto-approve \
+            -var="project_id=${{ env.GCP_PROJECT_ID }}" \
+            -var="region=${{ env.GCP_REGION }}" \
+            -var="service_name=${{ inputs.cloud_run_service_name }}" \
+            -var="image=gcr.io/${{ env.GCP_PROJECT_ID }}/${{ inputs.cloud_run_service_name }}:${{ env.TARGET_SHA }}"
+          echo "✅ API deployed"

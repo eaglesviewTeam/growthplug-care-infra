@@ -1,0 +1,174 @@
+name: Deploy Firebase Hosting (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      app_name:
+        required: true
+        type: string
+        description: 'tenant or admin'
+      # Optional override. Callers leave it unset: their jobs declare no
+      # `environment:`, so Environment-scoped variables aren't visible there.
+      # This job declares the environment and reads FIREBASE_HOSTING_SITE_<APP>.
+      firebase_hosting_site:
+        required: false
+        type: string
+        default: ''
+      infra_repository:
+        required: false
+        type: string
+        default: 'GrowthPlugTeam/growthplug-care-infra'
+      node_version:
+        required: false
+        type: string
+        default: '22'
+      terraform_version:
+        required: false
+        type: string
+        default: '1.10.5'
+      rollback_commit_sha:
+        required: false
+        type: string
+        default: ''
+
+jobs:
+  deploy:
+    name: Deploy | ${{ inputs.app_name }} | ${{ inputs.environment }}
+    environment: ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    env:
+      HOSTING_SITE: ${{ inputs.firebase_hosting_site || (inputs.app_name == 'admin' && vars.FIREBASE_HOSTING_SITE_ADMIN || vars.FIREBASE_HOSTING_SITE_TENANT) }}
+    steps:
+      - name: Check Hosting Site
+        run: |
+          if [ -z "$HOSTING_SITE" ]; then
+            APP_UPPER=$(echo "${{ inputs.app_name }}" | tr '[:lower:]' '[:upper:]')
+            echo "::error::Variable FIREBASE_HOSTING_SITE_${APP_UPPER} is not set for the '${{ inputs.environment }}' environment."
+            exit 1
+          fi
+          echo "✔ ${{ inputs.app_name }} → $HOSTING_SITE (${{ inputs.environment }})"
+
+      - name: Set Target SHA
+        run: |
+          if [ -n "${{ inputs.rollback_commit_sha }}" ]; then
+            echo "TARGET_SHA=${{ inputs.rollback_commit_sha }}" >> $GITHUB_ENV
+          else
+            echo "TARGET_SHA=${{ github.sha }}" >> $GITHUB_ENV
+          fi
+
+      - name: Checkout Application Code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_SHA }}
+
+      - name: Checkout Infrastructure Repo
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.infra_repository }}
+          path: growthplug-care-infra
+          token: ${{ secrets.GH_PAT }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: 'npm'
+
+      # TODO(security): replace the JSON key with Workload Identity Federation.
+      # Google automatically disables a service-account key it finds exposed
+      # publicly (iam.serviceAccountKeyExposureResponse = DISABLE_KEY; the
+      # project has no organisation, so this can't be changed). If that
+      # happens this step fails until a new key is put in both secrets.
+      - name: Authenticate to Google Cloud
+        env:
+          GCP_KEY_BASE64: ${{ secrets.GCP_SERVICE_KEY }}
+        run: |
+          python3 -c "
+          import os, base64, json, sys
+          try:
+              decoded = base64.b64decode(os.environ['GCP_KEY_BASE64'])
+              json.loads(decoded)
+              with open('gcp-key.json', 'wb') as f:
+                  f.write(decoded)
+          except Exception:
+              print('❌ GCP key must be a base64-encoded JSON service account.')
+              sys.exit(1)
+          "
+          gcloud auth activate-service-account --key-file=gcp-key.json
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$(pwd)/gcp-key.json" >> $GITHUB_ENV
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.terraform_version }}
+          terraform_wrapper: false
+
+      - name: Terraform Apply
+        env:
+          GCP_REGION: ${{ secrets.GCP_REGION }}
+        run: |
+          cd growthplug-care-infra/${{ inputs.app_name }}/scripts/terraform
+          terraform init -upgrade
+          terraform apply -auto-approve \
+            -var="project_id=${{ secrets.FIREBASE_PROJECT_ID }}" \
+            -var="region=${GCP_REGION:-europe-west2}" \
+            -var="hosting_site_id=$HOSTING_SITE"
+
+      - name: Install and Build
+        run: |
+          npm ci --legacy-peer-deps
+          npx nx run ${{ inputs.app_name }}:build:production --skip-nx-cache
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+          API_VERSION: ${{ vars.API_VERSION }}
+
+      - name: Decode Firebase Service Key
+        env:
+          FIREBASE_KEY_BASE64: ${{ secrets.FIREBASE_SERVICE_KEY }}
+        run: |
+          python3 -c "
+          import os, base64, json, sys
+          try:
+              decoded = base64.b64decode(os.environ['FIREBASE_KEY_BASE64'])
+              json.loads(decoded)
+              with open('firebase-key.json', 'wb') as f:
+                  f.write(decoded)
+          except Exception:
+              print('❌ Firebase key must be a base64-encoded JSON service account.')
+              sys.exit(1)
+          "
+
+      # firebase.json declares hosting targets (tenant/admin); map the target to
+      # this environment's site at deploy time, creating the site if needed.
+      - name: Deploy to Firebase Hosting
+        env:
+          PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+        run: |
+          export GOOGLE_APPLICATION_CREDENTIALS="$(pwd)/firebase-key.json"
+          FIREBASE="npx --yes firebase-tools@13"
+
+          # The committed .firebaserc maps targets to the PRODUCTION sites. A
+          # non-production deploy must never be pointed at one of them.
+          if [ "${{ inputs.environment }}" != "production" ] && grep -q "\"$HOSTING_SITE\"" .firebaserc; then
+            echo "::error title=PRODUCTION SITE::$HOSTING_SITE is a production site (listed in .firebaserc). Set FIREBASE_HOSTING_SITE_* for the '${{ inputs.environment }}' environment to its own site."
+            exit 1
+          fi
+
+          if ! $FIREBASE hosting:sites:get "$HOSTING_SITE" --project "$PROJECT_ID" --non-interactive > /dev/null 2>&1; then
+            echo "🆕 Creating Hosting site $HOSTING_SITE…"
+            $FIREBASE hosting:sites:create "$HOSTING_SITE" --project "$PROJECT_ID" --non-interactive
+          fi
+
+          # target:apply ADDS a site to a target. Clear it first so this deploy
+          # goes to $HOSTING_SITE only, never also to a site already mapped
+          # there (production's, when both environments share one project).
+          $FIREBASE target:clear hosting ${{ inputs.app_name }} --project "$PROJECT_ID" || true
+          $FIREBASE target:apply hosting ${{ inputs.app_name }} "$HOSTING_SITE" --project "$PROJECT_ID"
+          $FIREBASE deploy \
+            --only hosting:${{ inputs.app_name }} \
+            --project "$PROJECT_ID" \
+            --non-interactive
+          echo "🌐 https://$HOSTING_SITE.web.app"

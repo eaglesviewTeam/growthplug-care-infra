@@ -1,0 +1,50 @@
+name: CI Validate (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      node_version:
+        required: false
+        type: string
+        default: '22'
+
+jobs:
+  validate:
+    name: Typecheck, lint, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Application Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Generate Prisma Client
+        run: npm run db:generate
+        env:
+          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+          DIRECT_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npx nx run-many -t lint --projects=tenant,admin
+
+      - name: Test
+        run: npx nx run-many -t test --passWithNoTests
+
+      - name: Build
+        run: npx nx run-many -t build
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+          API_VERSION: ${{ vars.API_VERSION }}
+
+      - name: Dependency Audit
+        run: npm audit --audit-level=high || true
