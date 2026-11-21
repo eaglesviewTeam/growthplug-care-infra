@@ -12,6 +12,9 @@ jobs:
   validate:
     name: Typecheck, lint, test, build
     runs-on: ubuntu-latest
+    env:
+      NX_DAEMON: 'false'
+      NX_NO_CLOUD: 'true'
     steps:
       - name: Checkout Application Code
         uses: actions/checkout@v4
@@ -35,13 +38,13 @@ jobs:
         run: npm run typecheck
 
       - name: Lint
-        run: npx nx run-many -t lint --projects=tenant,admin
+        run: npx nx run-many -t lint --projects=tenant,admin --verbose
 
       - name: Test
-        run: npx nx run-many -t test --passWithNoTests
+        run: npx nx run-many -t test --passWithNoTests --verbose
 
       - name: Build
-        run: npx nx run-many -t build
+        run: npx nx run-many -t build --verbose
         env:
           API_BASE_URL: ${{ vars.API_BASE_URL }}
           API_VERSION: ${{ vars.API_VERSION }}
