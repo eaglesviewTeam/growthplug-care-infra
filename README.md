@@ -39,7 +39,7 @@ The app repo triggers them from **Deployment | Development** (on `develop`) and 
 **Two things make this work, and both fail silently if missed:**
 
 1. Both repositories must be in the same GitHub organisation, and this repository's *Settings, Actions,
-   Access* must be **"Accessible from repositories in the organization"**. Replace `GrowthPlugTeam` in the
+   Access* must be **"Accessible from repositories in the organization"**. Replace `eaglesviewTeam` in the
    `uses:` lines of the app repo's workflows (and in the `infra_repository` defaults here) with the real
    organisation name.
 2. `secrets: inherit` passes the caller's environment secrets through, so the workflows read `secrets.*` directly.

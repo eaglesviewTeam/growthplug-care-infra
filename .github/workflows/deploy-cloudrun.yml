@@ -12,7 +12,7 @@ on:
       infra_repository:
         required: false
         type: string
-        default: 'GrowthPlugTeam/growthplug-care-infra'
+        default: 'eaglesviewTeam/growthplug-care-infra'
       terraform_version:
         required: false
         type: string

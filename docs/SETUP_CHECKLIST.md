@@ -5,7 +5,7 @@ Do these once. Names marked **(set)** are for you to choose or create.
 ## 1. Repositories
 1. Put `growthplug-care` and `growthplug-care-infra` in the **same GitHub organisation**.
 2. In the infra repo: *Settings, Actions, General, Access* → "Accessible from repositories in the organization".
-3. Replace `GrowthPlugTeam` with the organisation name in `growthplug-care/.github/workflows/*.yml` and in the
+3. Replace `eaglesviewTeam` with the organisation name in `growthplug-care/.github/workflows/*.yml` and in the
    `infra_repository` defaults of `deploy-cloudrun.yml` and `deploy-firebase.yml`.
 4. Create the branches `develop` and `main`.
 5. Replace `growthplug-care-REPLACE` in `growthplug-care/.firebaserc` with the Firebase project id.
