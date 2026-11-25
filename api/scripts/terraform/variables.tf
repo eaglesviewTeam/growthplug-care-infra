@@ -51,7 +51,7 @@ variable "files_bucket_name" {
 }
 
 variable "sweep_schedule" {
-  description = "Cron schedule for the daily compliance sweep"
+  description = "Cron schedule for the daily sweeps. Only the hour is used (default 06:00); each sweep adds its own minute offset in scheduler.tf"
   type        = string
   default     = "0 6 * * *"
 }

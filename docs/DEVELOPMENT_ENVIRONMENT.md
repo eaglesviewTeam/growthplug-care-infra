@@ -32,7 +32,7 @@ refuses a non-production deploy whose site is listed in `.firebaserc`.
 * **Email.** Set the `SMTP_*` values. Until `SMTP_HOST` is set the API logs the link instead of sending.
 * **Sleeping.** A free instance sleeps after 15 idle minutes and takes about 50 seconds to wake. The deploy
   workflow waits for it; the first request after a quiet spell is slow.
-* **Daily sweep.** `INTERNAL_CRON=false` turns the in-process timer off. `cron-development-sweep.yml` calls the
+* **Daily sweeps.** The API has one sweep per module (`/api/v1/cron/<name>-sweep`: compliance, complaint, risk, document, workforce, resident, care, maintenance, housekeeping, catering, procurement, business, continuity, transport, intelligence, insights and escalation). `INTERNAL_CRON=false` turns the in-process timer off. `cron-development-sweep.yml` calls the
   sweep over HTTP (uncomment its schedule when ready). It needs `API_BASE_URL` (variable) and `CRON_SECRET`
   (secret, the same value as on the Render service) on the `development` environment.
 * **Demo data.** The deploy only creates the platform admin (when `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD`

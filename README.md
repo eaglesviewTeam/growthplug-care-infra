@@ -11,7 +11,7 @@ application code: that lives in the sibling `growthplug-care` repository, whose 
 | Tenant app | Firebase Hosting, `growthplug-care-dev` | Firebase Hosting, `growthplug-care` |
 | Admin app | Firebase Hosting, `admin-growthplug-care-dev` | Firebase Hosting, `admin-growthplug-care` |
 | Files | Private GCS bucket (own bucket) | Private GCS bucket (created by Terraform) |
-| Daily sweep | GitHub Actions (`cron-development-sweep.yml`) | Cloud Scheduler (`scheduler.tf`) |
+| Daily sweeps (17, one per module) | GitHub Actions (`cron-development-sweep.yml`) | Cloud Scheduler (`scheduler.tf`) |
 | Infrastructure as code | None, see `docs/DEVELOPMENT_ENVIRONMENT.md` | Terraform |
 
 ## Layout
