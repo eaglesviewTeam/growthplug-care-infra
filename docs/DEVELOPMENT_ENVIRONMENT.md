@@ -36,7 +36,7 @@ refuses a non-production deploy whose site is listed in `.firebaserc`.
   sweep over HTTP (uncomment its schedule when ready). It needs `API_BASE_URL` (variable) and `CRON_SECRET`
   (secret, the same value as on the Render service) on the `development` environment.
 * **Demo data.** The deploy only creates the platform admin (when `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD`
-  are set). To load the Zion Care demo data for a workshop, run `npm run db:seed` once against the dev database
+  are set). To load the CarePlus Paradise demo data for a workshop, run `npm run db:seed` once against the dev database
   from your machine with `DATABASE_URL` pointed at it. Never do this against production.
 
 ## Rolling back
