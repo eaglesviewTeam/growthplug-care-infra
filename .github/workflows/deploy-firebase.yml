@@ -116,6 +116,15 @@ jobs:
           fi
           FIREBASE="npx --yes firebase-tools@13"
 
+          # Values pasted into the GitHub UI can carry a stray space or newline.
+          PROJECT_ID=$(echo "$PROJECT_ID" | tr -d '[:space:]')
+          HOSTING_SITE=$(echo "$HOSTING_SITE" | tr -d '[:space:]')
+          if [ -z "$PROJECT_ID" ]; then
+            echo "::error::Secret FIREBASE_PROJECT_ID is not set for the '${{ inputs.environment }}' environment."
+            exit 1
+          fi
+          echo "Firebase project: $PROJECT_ID (${#PROJECT_ID} characters), site: $HOSTING_SITE"
+
           # The committed .firebaserc maps targets to the PRODUCTION sites. A
           # non-production deploy must never be pointed at one of them.
           if [ "${{ inputs.environment }}" != "production" ] && grep -q "\"$HOSTING_SITE\"" .firebaserc; then
