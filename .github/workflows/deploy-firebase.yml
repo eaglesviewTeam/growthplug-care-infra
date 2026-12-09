@@ -17,18 +17,10 @@ on:
         required: false
         type: string
         default: ''
-      infra_repository:
-        required: false
-        type: string
-        default: 'eaglesviewTeam/growthplug-care-infra'
       node_version:
         required: false
         type: string
         default: '22'
-      terraform_version:
-        required: false
-        type: string
-        default: '1.10.5'
       rollback_commit_sha:
         required: false
         type: string
@@ -43,7 +35,7 @@ jobs:
       contents: read
       id-token: write
     env:
-      USE_FEDERATION: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && secrets.GCP_SERVICE_ACCOUNT != '' }}
+      USE_FEDERATION: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && (secrets.FIREBASE_SERVICE_ACCOUNT != '' || secrets.GCP_SERVICE_ACCOUNT != '') }}
       HOSTING_SITE: ${{ inputs.firebase_hosting_site || (inputs.app_name == 'admin' && vars.FIREBASE_HOSTING_SITE_ADMIN || vars.FIREBASE_HOSTING_SITE_TENANT) }}
     steps:
       - name: Check Hosting Site
@@ -68,13 +60,6 @@ jobs:
         with:
           ref: ${{ env.TARGET_SHA }}
 
-      - name: Checkout Infrastructure Repo
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ inputs.infra_repository }}
-          path: growthplug-care-infra
-          token: ${{ secrets.GH_PAT }}
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -84,50 +69,15 @@ jobs:
       # Preferred: Workload Identity Federation (no stored key). Used when the
       # GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_SERVICE_ACCOUNT secrets exist.
       # The service account needs Firebase Hosting Admin on the Firebase project.
+      # Otherwise the base64 FIREBASE_SERVICE_KEY is used (see the decode step).
       - name: Authenticate to Google Cloud (Workload Identity Federation)
         if: ${{ env.USE_FEDERATION == 'true' }}
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-
-      # Fallback: base64 service account key. Google disables a key it finds
-      # exposed publicly, so prefer federation.
-      - name: Authenticate to Google Cloud (service account key)
-        if: ${{ env.USE_FEDERATION != 'true' }}
-        env:
-          GCP_KEY_BASE64: ${{ secrets.GCP_SERVICE_KEY }}
-        run: |
-          python3 -c "
-          import os, base64, json, sys
-          try:
-              decoded = base64.b64decode(os.environ['GCP_KEY_BASE64'])
-              json.loads(decoded)
-              with open('gcp-key.json', 'wb') as f:
-                  f.write(decoded)
-          except Exception:
-              print('❌ GCP key must be a base64-encoded JSON service account.')
-              sys.exit(1)
-          "
-          gcloud auth activate-service-account --key-file=gcp-key.json
-          echo "GOOGLE_APPLICATION_CREDENTIALS=$(pwd)/gcp-key.json" >> $GITHUB_ENV
-
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: ${{ inputs.terraform_version }}
-          terraform_wrapper: false
-
-      - name: Terraform Apply
-        env:
-          GCP_REGION: ${{ secrets.GCP_REGION }}
-        run: |
-          cd growthplug-care-infra/${{ inputs.app_name }}/scripts/terraform
-          terraform init -upgrade
-          terraform apply -auto-approve \
-            -var="project_id=${{ secrets.FIREBASE_PROJECT_ID }}" \
-            -var="region=${GCP_REGION:-europe-west2}" \
-            -var="hosting_site_id=$HOSTING_SITE"
+          # A dedicated Firebase deployer (Firebase Hosting Admin only) is preferred;
+          # without one, the API deployer is used.
+          service_account: ${{ secrets.FIREBASE_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
 
       - name: Install and Build
         run: |
@@ -188,3 +138,16 @@ jobs:
             --project "$PROJECT_ID" \
             --non-interactive
           echo "🌐 https://$HOSTING_SITE.web.app"
+
+      - name: Check the site is live
+        run: |
+          URL="https://$HOSTING_SITE.web.app/"
+          STATUS=000
+          for ATTEMPT in $(seq 1 12); do
+            STATUS=$(curl --silent --output /dev/null --write-out "%{http_code}" "$URL" || true)
+            [ "$STATUS" = "200" ] && break
+            echo "Attempt $ATTEMPT/12 returned $STATUS; retrying in 5 seconds..."
+            sleep 5
+          done
+          [ "$STATUS" = "200" ] || { echo "::error::$URL did not return 200 (last status: $STATUS)"; exit 1; }
+          echo "✔ $URL is live"

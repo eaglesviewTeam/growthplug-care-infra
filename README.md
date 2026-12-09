@@ -18,9 +18,8 @@ application code: that lives in the sibling `growthplug-care` repository, whose 
 
 ```
 api/scripts/terraform/      Cloud Run, Secret Manager access, file bucket, Cloud Scheduler
-tenant/scripts/terraform/   Firebase Hosting for the tenant app
-admin/scripts/terraform/    Firebase Hosting for the admin app
-.github/workflows/          Reusable workflows the app repo calls
+.github/workflows/          Reusable workflows the app repo calls (the tenant and admin
+                            apps deploy with the Firebase CLI, no Terraform)
 docs/                       Development environment notes and the setup checklist
 ```
 
