@@ -39,7 +39,11 @@ jobs:
     name: Deploy | ${{ inputs.app_name }} | ${{ inputs.environment }}
     environment: ${{ inputs.environment }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     env:
+      USE_FEDERATION: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && secrets.GCP_SERVICE_ACCOUNT != '' }}
       HOSTING_SITE: ${{ inputs.firebase_hosting_site || (inputs.app_name == 'admin' && vars.FIREBASE_HOSTING_SITE_ADMIN || vars.FIREBASE_HOSTING_SITE_TENANT) }}
     steps:
       - name: Check Hosting Site
@@ -77,12 +81,20 @@ jobs:
           node-version: ${{ inputs.node_version }}
           cache: 'npm'
 
-      # TODO(security): replace the JSON key with Workload Identity Federation.
-      # Google automatically disables a service-account key it finds exposed
-      # publicly (iam.serviceAccountKeyExposureResponse = DISABLE_KEY; the
-      # project has no organisation, so this can't be changed). If that
-      # happens this step fails until a new key is put in both secrets.
-      - name: Authenticate to Google Cloud
+      # Preferred: Workload Identity Federation (no stored key). Used when the
+      # GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_SERVICE_ACCOUNT secrets exist.
+      # The service account needs Firebase Hosting Admin on the Firebase project.
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        if: ${{ env.USE_FEDERATION == 'true' }}
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      # Fallback: base64 service account key. Google disables a key it finds
+      # exposed publicly, so prefer federation.
+      - name: Authenticate to Google Cloud (service account key)
+        if: ${{ env.USE_FEDERATION != 'true' }}
         env:
           GCP_KEY_BASE64: ${{ secrets.GCP_SERVICE_KEY }}
         run: |
@@ -126,6 +138,7 @@ jobs:
           API_VERSION: ${{ vars.API_VERSION }}
 
       - name: Decode Firebase Service Key
+        if: ${{ env.USE_FEDERATION != 'true' }}
         env:
           FIREBASE_KEY_BASE64: ${{ secrets.FIREBASE_SERVICE_KEY }}
         run: |
@@ -147,7 +160,10 @@ jobs:
         env:
           PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
         run: |
-          export GOOGLE_APPLICATION_CREDENTIALS="$(pwd)/firebase-key.json"
+          # With federation, GOOGLE_APPLICATION_CREDENTIALS is already set by the auth step.
+          if [ "$USE_FEDERATION" != "true" ]; then
+            export GOOGLE_APPLICATION_CREDENTIALS="$(pwd)/firebase-key.json"
+          fi
           FIREBASE="npx --yes firebase-tools@13"
 
           # The committed .firebaserc maps targets to the PRODUCTION sites. A
