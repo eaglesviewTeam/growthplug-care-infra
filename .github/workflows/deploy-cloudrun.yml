@@ -22,10 +22,6 @@ on:
         type: string
         default: ''
 
-env:
-  GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
-  GCP_REGION: ${{ secrets.GCP_REGION }}
-
 jobs:
   deploy:
     name: Deploy | API | ${{ inputs.environment }}
@@ -35,6 +31,9 @@ jobs:
       contents: read
       id-token: write
     env:
+      # Read here, not at workflow level, so the environment's secrets are visible.
+      GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ secrets.GCP_REGION }}
       USE_FEDERATION: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && secrets.GCP_SERVICE_ACCOUNT != '' }}
     steps:
       - name: Set Target SHA
