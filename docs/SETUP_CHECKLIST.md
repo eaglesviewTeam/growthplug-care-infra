@@ -41,7 +41,7 @@ Create environments `development` and `production`.
 | `GCP_SERVICE_KEY` | secret | base64 service account key | same |
 | `GCP_WORKLOAD_IDENTITY_PROVIDER` | secret | preferred over the key: `projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>` | same |
 | `GCP_SERVICE_ACCOUNT` | secret | preferred over the key: deployer service account email | same |
-| `GCP_PROJECT_ID`, `GCP_REGION` | secret | not used (no Terraform for dev API) | project id, `europe-west2` |
+| `GCP_PROJECT_ID`, `GCP_REGION` | secret | not used (no Terraform for dev API) | project id, `europe-west1` |
 | `FIREBASE_PROJECT_ID` | secret | Firebase project id | same |
 | `FIREBASE_SERVICE_KEY` | secret | base64 service account key | same |
 | `RENDER_DEPLOY_HOOK_URL_API` | secret | Render service's deploy hook | not used |

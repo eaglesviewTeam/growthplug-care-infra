@@ -6,7 +6,7 @@ variable "project_id" {
 variable "region" {
   description = "GCP region for Cloud Run, the file bucket and Cloud Scheduler"
   type        = string
-  default     = "europe-west2" # London: the customers are UK care homes
+  default     = "europe-west1" # Belgium: Cloud Run domain mappings are not available in London (europe-west2)
 }
 
 variable "service_name" {
