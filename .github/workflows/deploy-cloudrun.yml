@@ -31,6 +31,11 @@ jobs:
     name: Deploy | API | ${{ inputs.environment }}
     environment: ${{ inputs.environment }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      USE_FEDERATION: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && secrets.GCP_SERVICE_ACCOUNT != '' }}
     steps:
       - name: Set Target SHA
         run: |
@@ -54,7 +59,18 @@ jobs:
           path: growthplug-care-infra
           token: ${{ secrets.GH_PAT }}
 
-      - name: Authenticate to Google Cloud
+      # Preferred: Workload Identity Federation (no stored key). Used when the
+      # GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_SERVICE_ACCOUNT secrets exist.
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        if: ${{ env.USE_FEDERATION == 'true' }}
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      # Fallback: base64 service account key.
+      - name: Authenticate to Google Cloud (service account key)
+        if: ${{ env.USE_FEDERATION != 'true' }}
         env:
           GCP_KEY_BASE64: ${{ secrets.GCP_SERVICE_KEY }}
         run: |
@@ -71,9 +87,12 @@ jobs:
               sys.exit(1)
           "
           gcloud auth activate-service-account --key-file=gcp-key.json
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$(pwd)/gcp-key.json" >> $GITHUB_ENV
+
+      - name: Configure gcloud and Docker
+        run: |
           gcloud config set project ${{ env.GCP_PROJECT_ID }}
           gcloud auth configure-docker gcr.io --quiet
-          echo "GOOGLE_APPLICATION_CREDENTIALS=$(pwd)/gcp-key.json" >> $GITHUB_ENV
 
       - name: Build and Push Container
         if: ${{ !inputs.rollback_commit_sha }}
