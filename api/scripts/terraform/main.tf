@@ -52,10 +52,7 @@ resource "google_cloud_run_service" "backend" {
           value = "production"
         }
 
-        env {
-          name  = "PORT"
-          value = "4100"
-        }
+        # PORT is reserved: Cloud Run sets it from container_port above.
 
         env {
           name  = "API_VERSION"
