@@ -11,6 +11,11 @@ resource "google_storage_bucket" "files" {
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
 
+  # The evidence in here is the record of care, so the bucket must outlive everything else. Terraform will fail any plan
+  # that would delete or replace it (a rename, a removed block, `terraform destroy`) instead of wiping the files.
+  # force_destroy stays false, so even a deliberate delete is refused while the bucket still holds objects.
+  force_destroy = false
+
   versioning {
     enabled = true
   }
@@ -23,6 +28,10 @@ resource "google_storage_bucket" "files" {
     action {
       type = "Delete"
     }
+  }
+
+  lifecycle {
+    prevent_destroy = true
   }
 }
 
