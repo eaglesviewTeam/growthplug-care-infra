@@ -141,3 +141,26 @@ jobs:
             -var="service_name=${{ inputs.cloud_run_service_name }}" \
             -var="image=gcr.io/${{ env.GCP_PROJECT_ID }}/${{ inputs.cloud_run_service_name }}:${{ env.TARGET_SHA }}"
           echo "✅ API deployed"
+
+      # Demo evidence is seeded without files, so on a database with demo data it says "The file is no longer
+      # available". This fills any missing demo file into the bucket, leaves existing files and real customers' files
+      # alone, and does nothing when there is no demo organisation. It never fails the release; read its log if files
+      # are still missing (the deploy account needs write access to the bucket).
+      - name: Sync demo evidence files to the bucket
+        if: ${{ !inputs.rollback_commit_sha }}
+        continue-on-error: true
+        run: |
+          DB_URL=$(gcloud secrets versions access latest --secret="DATABASE_URL")
+          DR_URL=$(gcloud secrets versions access latest --secret="DIRECT_URL")
+          BUCKET=$(gcloud run services describe ${{ inputs.cloud_run_service_name }} --region=${{ env.GCP_REGION }} \
+            --format='value(spec.template.spec.containers[0].env.filter(name:GCS_BUCKET).extract(value).flatten())')
+          if [ -z "$BUCKET" ]; then echo "No GCS_BUCKET on the service; skipping."; exit 0; fi
+
+          IMAGE_NAME="gcr.io/${{ env.GCP_PROJECT_ID }}/${{ inputs.cloud_run_service_name }}"
+          docker run --rm --user "$(id -u)" \
+            -v "$GOOGLE_APPLICATION_CREDENTIALS":/tmp/gcp-credentials.json:ro \
+            -e GOOGLE_APPLICATION_CREDENTIALS=/tmp/gcp-credentials.json \
+            -e DATABASE_URL="$DB_URL" -e DIRECT_URL="$DR_URL" \
+            -e STORAGE_PROVIDER=gcs -e GCS_BUCKET="$BUCKET" \
+            $IMAGE_NAME:${{ env.TARGET_SHA }} \
+            npm run storage:sync-files
