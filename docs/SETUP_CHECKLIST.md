@@ -20,7 +20,12 @@ Do these once. Names marked **(set)** are for you to choose or create.
 5. **Production secrets** in Secret Manager (exact names, all required before the first deploy):
    `APP_NAME`, `API_BASE_URL`, `TENANT_URL`, `ADMIN_URL`, `CORS_ORIGIN`, `DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET`,
    `JWT_EXPIRES_IN` (`12h`), `ENCRYPTION_SECRET`, `CRON_SECRET`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`,
-   `SMTP_PASS`, `SMTP_FROM_EMAIL`, `SMTP_FROM_NAME`.
+   `SMTP_PASS`, `SMTP_FROM_EMAIL`, `SMTP_FROM_NAME`, `GEMINI_API_KEY`.
+   `GEMINI_API_KEY` is a Google AI Studio key for the AI features (inspection report reading, drafting, policy quizzes). Terraform
+   looks every secret up, so create it before the first deploy after this change, even with a placeholder value: the app
+   answers from rules when the key is wrong or empty. Create it with
+   `printf '%s' "$KEY" | gcloud secrets create GEMINI_API_KEY --data-file=-`. The models default to `gemini-2.5-pro` and
+   `gemini-2.5-flash`; set `GEMINI_MODEL` or `GEMINI_FAST_MODEL` on the service only to change them.
    Generate the three random ones with `openssl rand -base64 48`. **Never change `ENCRYPTION_SECRET` later**:
    stored authenticator seeds cannot be read with a different one.
    `API_BASE_URL` is the Cloud Run URL from the first deploy (or the custom domain), so deploy once, read the URL
