@@ -23,6 +23,7 @@ locals {
     "SMTP_PASS",
     "SMTP_FROM_EMAIL",
     "SMTP_FROM_NAME",
+    "GEMINI_API_KEY",
   ]
 
   secret_env = { for name in local.secret_names : name => name }
